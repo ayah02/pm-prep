@@ -268,9 +268,27 @@ function arOn(q){ return S.lang==='ar' && q && !!q.textAr; }
 function qText(q){ return arOn(q) ? q.textAr : q.text; }
 function qOpts(q){ return (arOn(q) && q.optionsAr && q.optionsAr.length===4) ? q.optionsAr : q.options; }
 function qExpl(o){ return (S.lang==='ar' && o && o.explanationAr) ? o.explanationAr : (o ? o.explanation : ''); }
+// Answer options are shown in a shuffled order, so students learn the content and not the letter.
+// The order is fixed per exam attempt (seeded by its responseId), so it stays the same after a reload and in the review.
+// The browser still sends the original letter (A-D) to the server: grading, the Answers sheet and Power BI do not change.
+// Questions whose options point at other options ("All of the above", "Both A and B") keep their order.
+var OPT_SEED='';
+var POS_DEP=/of the above|of these|\b(both|neither)\s+[A-D]\b|\b[A-D]\s+(and|or|&)\s+[A-D]\b|\b(options?|answers?|choices?)\s+[A-D]\b/i;
+function hash32(s){ var h=2166136261>>>0; for(var i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619)>>>0; } return h; }
+function perm(q){
+  var p=[0,1,2,3];
+  if(!OPT_SEED || !q || !q.options || q.options.length!==4 || q.options.some(function(o){ return POS_DEP.test(String(o)); })) return p;
+  var a=hash32(OPT_SEED+'|'+q.id);
+  function rnd(){ a=(a+0x6D2B79F5)>>>0; var t=a; t=Math.imul(t^(t>>>15),t|1); t^=t+Math.imul(t^(t>>>7),t|61); return ((t^(t>>>14))>>>0)/4294967296; }
+  for(var i=3;i>0;i--){ var j=Math.floor(rnd()*(i+1)), x=p[i]; p[i]=p[j]; p[j]=x; }
+  return p;
+}
+function shownLetter(q,orig){ var i='ABCD'.indexOf(orig); return i<0?orig:'ABCD'[perm(q).indexOf(i)]; }
+function origLetter(q,shown){ var i='ABCD'.indexOf(shown); return i<0?shown:'ABCD'[perm(q)[i]]; }
+function qExplFor(q,o){ var x=qExpl(o); if(!x || POS_DEP.test(String(q.text||''))) return x; return String(x).replace(/\b(options?|answers?|choices?)\s+([A-D])\b/gi,function(m,w,l){ return w+' '+shownLetter(q,l.toUpperCase()); }); }
 function qTextHtml(q, style){
   var h='<div class="qtext'+(arOn(q)?' ar':'')+'"'+(style?' style="'+style+'"':'')+'>'+esc(qText(q))+'</div>';
-  if(arOn(q)) h+='<details class="enaid"'+(S.enOpen?' open':'')+'><summary>النص الأصلي بالإنجليزي (لغة الاختبار)</summary><div class="en"><div style="font-weight:600">'+esc(q.text)+'</div><ol type="A">'+q.options.map(function(o){return '<li>'+esc(o)+'</li>';}).join('')+'</ol></div></details>';
+  if(arOn(q)) h+='<details class="enaid"'+(S.enOpen?' open':'')+'><summary>النص الأصلي بالإنجليزي (لغة الاختبار)</summary><div class="en"><div style="font-weight:600">'+esc(q.text)+'</div><ol type="A">'+perm(q).map(function(i){return '<li>'+esc(q.options[i])+'</li>';}).join('')+'</ol></div></details>';
   return h;
 }
 document.addEventListener('toggle',function(e){ if(e.target && e.target.classList && e.target.classList.contains('enaid')) S.enOpen=e.target.open; },true);
@@ -452,23 +470,23 @@ function startPractice(filters){
   loading();
   api('getPracticeSet',S.sid,filters).then(function(qs){
     if(!qs.length){ toast(S.lang==='ar'?'ما فيه أسئلة بهذي الاختيارات.':'No questions match these filters.'); go('practice'); return; }
-    S.practice={qs:qs,i:0,sel:null,fb:null,right:0,filters:filters}; go('practice-run');
+    S.practice={qs:qs,i:0,sel:null,fb:null,right:0,filters:filters,seed:newId()}; go('practice-run');
   }).catch(function(e){ toast(e.message||t('loadErr')); go('practice'); });
 }
 function qMeta(q){ return '<span class="pill">'+esc(domName(q.domain))+'</span> <span class="pill">'+esc(lecName(q.lecture,(S.cfg.lectures.filter(function(l){return l.lecture===q.lecture;})[0]||{}).name))+'</span> <span class="pill">'+esc(S.lang==='ar'?DIFF_AR[q.difficulty]||q.difficulty:q.difficulty)+'</span>'+(q.approach?' <span class="pill">'+esc(apName(q.approach))+'</span>':''); }
-function optsHtml(q, sel, fb){
-  var ar=arOn(q);
-  return '<div class="opts" role="radiogroup">'+qOpts(q).map(function(o,i){
-    var k='ABCD'[i], cls='';
+function optsHtml(q, sel, fb){   // sel and fb.key are original letters; data-k keeps the original letter
+  var ar=arOn(q), opts=qOpts(q);
+  return '<div class="opts" role="radiogroup">'+perm(q).map(function(oi,i){
+    var k='ABCD'[oi], shown='ABCD'[i], cls='';
     if(fb){ if(k===fb.key) cls=' ok'; else if(k===sel) cls=' bad'; }
-    return '<button class="opt'+cls+(ar?' ar':'')+'" role="radio" data-k="'+k+'" aria-pressed="'+(sel===k)+'" aria-checked="'+(sel===k)+'"'+(fb?' disabled':'')+'><span class="k">'+k+'</span><span dir="auto">'+esc(o)+'</span></button>';
+    return '<button class="opt'+cls+(ar?' ar':'')+'" role="radio" data-k="'+k+'" aria-pressed="'+(sel===k)+'" aria-checked="'+(sel===k)+'"'+(fb?' disabled':'')+'><span class="k">'+shown+'</span><span dir="auto">'+esc(opts[oi])+'</span></button>';
   }).join('')+'</div>';
 }
 function viewPracticeRun(){
-  var P=S.practice, q=P.qs[P.i];
+  var P=S.practice, q=P.qs[P.i]; OPT_SEED=P.seed||'';
   var h='<div class="row"><b>'+esc(t('question'))+' '+(P.i+1)+' '+esc(t('of'))+' '+P.qs.length+'</b><span class="spacer"></span><div class="bar" style="width:160px"><i style="width:'+Math.round(P.i/P.qs.length*100)+'%"></i></div></div>'+
     '<div class="card white" style="margin-top:12px"><div>'+qMeta(q)+'</div>'+qTextHtml(q)+optsHtml(q,P.sel,P.fb);
-  if(P.fb) h+='<div class="feedback '+(P.fb.correct?'ok':'bad')+'"><b>'+esc(P.fb.correct?t('correct'):t('incorrect'))+'</b> '+(P.fb.correct?'':esc(t('theAnswer'))+' <b>'+P.fb.key+'</b>.')+'<div style="margin-top:6px"><b>'+esc(t('explanation'))+':</b> <span dir="auto">'+esc(qExpl(P.fb))+'</span></div></div>';
+  if(P.fb) h+='<div class="feedback '+(P.fb.correct?'ok':'bad')+'"><b>'+esc(P.fb.correct?t('correct'):t('incorrect'))+'</b> '+(P.fb.correct?'':esc(t('theAnswer'))+' <b>'+shownLetter(q,P.fb.key)+'</b>.')+'<div style="margin-top:6px"><b>'+esc(t('explanation'))+':</b> <span dir="auto">'+esc(qExplFor(q,P.fb))+'</span></div></div>';
   h+='<div class="row" style="margin-top:16px"><button class="btn ghost small" id="flagBtn">⚑ '+esc(t('flag'))+'</button><span class="spacer"></span>'+
      (P.fb ? '<button class="btn" id="nextBtn">'+esc(P.i+1<P.qs.length?t('next'):t('finish'))+'</button>' : '<button class="btn" id="checkBtn"'+(P.sel?'':' disabled')+'>'+esc(t('check'))+'</button>')+'</div></div>';
   app().innerHTML=h;
@@ -527,6 +545,7 @@ function consent(mode){
 var TICK=null;
 function viewExamRun(){
   var E=S.exam; if(!E){ go('exam'); return; }
+  OPT_SEED=E.responseId||'';
   var q=E.questions[E.idx], n=E.questions.length, done=Object.keys(E.answers).length;
   var h='<div class="examhead"><div class="row"><b>'+esc(modeLabel(E.mode))+'</b><span class="muted">'+done+'/'+n+'</span><span class="spacer"></span><span class="timer" id="timer" aria-live="off">--:--</span><button class="btn small dark" id="subBtn">'+esc(t('submit'))+'</button></div></div>';
   h+='<div class="grid" style="grid-template-columns:minmax(0,1fr)"><div class="card white"><div class="row"><b>'+esc(t('question'))+' '+(E.idx+1)+' '+esc(t('of'))+' '+n+'</b><span class="spacer"></span><button class="btn ghost small" id="markBtn" aria-pressed="'+(!!E.marked[q.id])+'" style="'+(E.marked[q.id]?'border-color:var(--mark);color:var(--mark)':'')+'">⚑ '+esc(E.marked[q.id]?t('marked'):t('markReview'))+'</button></div>'+qTextHtml(q)+optsHtml(q,E.answers[q.id]||null,null)+
@@ -546,7 +565,7 @@ document.addEventListener('keydown',function(e){
   if(e.target && /input|textarea|select/i.test(e.target.tagName)) return;
   var k=e.key.toUpperCase(), E=S.exam, q=E.questions[E.idx];
   var map={'1':'A','2':'B','3':'C','4':'D',A:'A',B:'B',C:'C',D:'D'};
-  if(map[k]){ E.answers[q.id]=map[k]; store('exam',E); viewExamRun(); }
+  if(map[k]){ OPT_SEED=E.responseId||''; E.answers[q.id]=origLetter(q,map[k]); store('exam',E); viewExamRun(); }
   else if(e.key==='ArrowRight'&&E.idx<E.questions.length-1){ E.idx++; store('exam',E); viewExamRun(); }
   else if(e.key==='ArrowLeft'&&E.idx>0){ E.idx--; store('exam',E); viewExamRun(); }
 });
@@ -584,6 +603,7 @@ function bars(list, total, nameFn, flagLine){
 }
 function viewResult(){
   var r=S.result; if(!r){ go('home'); return; }
+  OPT_SEED=r.responseId||'';
   var filter=S.reviewFilter||'all';
   var h='<h1>'+esc(t('resultTitle'))+'</h1><p class="muted">'+esc(modeLabel(r.mode))+'</p>'+
     '<div class="grid g3"><div class="card" style="border-top:6px solid '+(r.passed?'var(--ok)':'var(--bad)')+'"><div class="muted">'+esc(t('score'))+'</div><div class="stat">'+pct(r.pct)+'</div><div>'+r.score+' / '+r.total+'</div><div style="margin-top:6px;font-weight:600;color:'+(r.passed?'var(--ok)':'var(--bad)')+'">'+esc(r.passed?t('passed'):t('notPassed'))+'</div></div>'+
@@ -594,7 +614,7 @@ function viewResult(){
   h+='<h2>'+esc(t('review'))+'</h2><div class="row">'+[['all',t('all')],['wrong',t('wrongOnly')],['skip',t('skipped')]].map(function(f){return '<button class="btn small '+(filter===f[0]?'dark':'ghost')+'" data-f="'+f[0]+'">'+esc(f[1])+'</button>';}).join('')+'</div><div class="card white" style="margin-top:10px">';
   r.review.forEach(function(it,i){
     if(filter==='wrong'&&(it.correct||!it.selected)) return; if(filter==='skip'&&it.selected) return;
-    h+='<div class="review-item"><div class="row"><b>'+(i+1)+'.</b> <span class="tag '+(it.correct?'ok':(it.selected?'bad':'skip'))+'">'+esc(it.correct?t('correct'):(it.selected?t('incorrect'):t('notAnswered')))+'</span><span class="spacer"></span><button class="btn ghost small" data-flag="'+esc(it.id)+'">⚑</button></div><div style="margin:6px 0">'+qMeta(it)+'</div>'+qTextHtml(it,'font-size:16px')+optsHtml(it,it.selected||null,{key:it.key})+'<div class="feedback '+(it.correct?'ok':'bad')+'"><b>'+esc(t('explanation'))+':</b> <span dir="auto">'+esc(qExpl(it))+'</span></div></div>';
+    h+='<div class="review-item"><div class="row"><b>'+(i+1)+'.</b> <span class="tag '+(it.correct?'ok':(it.selected?'bad':'skip'))+'">'+esc(it.correct?t('correct'):(it.selected?t('incorrect'):t('notAnswered')))+'</span><span class="spacer"></span><button class="btn ghost small" data-flag="'+esc(it.id)+'">⚑</button></div><div style="margin:6px 0">'+qMeta(it)+'</div>'+qTextHtml(it,'font-size:16px')+optsHtml(it,it.selected||null,{key:it.key})+'<div class="feedback '+(it.correct?'ok':'bad')+'"><b>'+esc(t('explanation'))+':</b> <span dir="auto">'+esc(qExplFor(it,it))+'</span></div></div>';
   });
   h+='</div><div class="row" style="margin-top:16px"><button class="btn" data-go="practice">'+esc(t('startPractice'))+'</button><button class="btn ghost" data-go="progress">'+esc(t('progress'))+'</button></div>';
   app().innerHTML=h; bindGo();
