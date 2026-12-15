@@ -54,6 +54,15 @@
   .steps{margin:8px 0 0;padding-inline-start:22px} .steps li{margin:10px 0}
   .ok-msg{background:var(--ok-soft);color:var(--ok);border-radius:10px;padding:10px 12px;font-weight:600}
   .bad-msg{background:var(--bad-soft);color:var(--bad);border-radius:10px;padding:10px 12px}
+  .btn.small{min-height:32px;padding:5px 12px;font-size:13px}
+  .btn.danger{background:var(--bad);color:#fff}
+  textarea{padding:8px 10px;border:1.5px solid var(--line);border-radius:9px;font:inherit;width:100%;resize:vertical;background:#fff}
+  .qeg{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+  .qeg select{width:100%}
+  .optrow{display:grid;grid-template-columns:34px 1fr;gap:8px;align-items:start;margin-top:8px}
+  .optrow b{display:grid;place-items:center;height:38px;border-radius:9px;background:var(--card)}
+  .optrow b.key{background:var(--ok);color:#fff}
+  details.ar{margin-top:14px;background:var(--card);border-radius:10px;padding:10px 12px} details.ar summary{cursor:pointer;font-weight:600}
 </style>
 </head>
 <body>
@@ -101,12 +110,13 @@ function shell(){
    '<div><label for="fMode">Exam</label><select id="fMode">'+modeOptions(EXAM_MODES[EXAM])+'</select></div>'+
    '<div><label for="fFrom">From</label><input type="date" id="fFrom"></div><div><label for="fTo">To</label><input type="date" id="fTo" value="'+today+'"></div>'+
    '<div><label for="fValid">Attempts</label><select id="fValid"><option value="1">Valid only (Table H.2)</option><option value="0">All attempts</option></select></div>'+
-   '<div><button class="btn" id="apply">Apply</button></div><div><button class="btn dark" id="addBtn">＋ Add questions</button></div><div><button class="btn ghost" id="perfBtn">⚡ System speed</button></div><div style="flex:1"></div>'+
+   '<div><button class="btn" id="apply">Apply</button></div><div><button class="btn dark" id="addBtn">＋ Add questions</button></div><div><button class="btn dark" id="qeBtn">✎ Edit / delete questions</button></div><div><button class="btn ghost" id="perfBtn">⚡ System speed</button></div><div style="flex:1"></div>'+
    '<div><button class="btn ghost" id="expR">Download Responses CSV</button> <button class="btn ghost" id="expA">Download Answers CSV</button> <button class="btn ghost" id="expS">Download Students CSV</button></div></div></div>'+
    '<div id="addq" class="card white hide" style="margin-top:14px"></div>'+
+   '<div id="qe" class="card white hide" style="margin-top:14px"></div>'+
    '<div id="perf" class="card white hide" style="margin-top:14px"></div>'+
    '<div id="dash"><div class="center"><div class="muted">Loading…</div></div></div>';
-  $('addBtn').onclick=toggleAdd; $('perfBtn').onclick=togglePerf;
+  $('addBtn').onclick=toggleAdd; $('perfBtn').onclick=togglePerf; $('qeBtn').onclick=toggleQE;
   document.querySelectorAll('[data-exam]').forEach(function(b){ b.onclick=function(){ switchExam(b.getAttribute('data-exam')); }; });
   $('apply').onclick=load; $('expR').onclick=function(){ exportCsv('responses'); }; $('expA').onclick=function(){ exportCsv('answers'); }; $('expS').onclick=function(){ exportCsv('students'); };
 }
@@ -120,6 +130,7 @@ function switchExam(x){
   document.querySelectorAll('[data-exam]').forEach(function(b){ b.setAttribute('aria-selected', String(b.getAttribute('data-exam')===x)); });
   $('exTitle').textContent=x; $('fMode').innerHTML=modeOptions(EXAM_MODES[x]);
   if(!$('addq').classList.contains('hide')){ $('addq').classList.add('hide'); toggleAdd(); }
+  if(!$('qe').classList.contains('hide')){ QE.q=''; drawQESearch(); }
   load();
 }
 function load(){
@@ -160,16 +171,98 @@ function draw(){
     d.students.map(function(x){ return '<tr><td><b>'+esc(x.studentId)+'</b></td><td>'+esc(x.nickname)+'</td><td>'+x.attempts+'</td><td><b>'+pct(x.best)+'</b></td><td>'+pct(x.last)+'</td><td>'+pct(x.avg)+'</td><td>'+esc(String(x.lastDate).replace('T',' ').slice(0,16))+'</td><td>'+(x.ready?'<span style="color:var(--ok);font-weight:700">✓</span>':'<span style="color:var(--bad)">✗</span>')+'</td></tr>'; }).join('')+'</tbody></table></div>';
   h+='<h2>Question analysis</h2><p class="note">p-value = share of candidates who answered correctly (flagged below 0.30 or above 0.90). Top distractor = most-chosen wrong option (flagged above 40%). Click a column to sort.</p><div class="tablewrap"><table id="qt"><thead><tr>'+
     [['id','ID'],['text','Question'],['domain','Dom.'],['pmpTask','Task'],['approach','Approach'],['difficulty','Level'],['attempts','Answers'],['p','p-value'],['key','Key'],['topDistractor','Top wrong'],['distractorShare','Share']].map(function(c){ return '<th data-k="'+c[0]+'">'+c[1]+(SORT.k===c[0]?(SORT.dir>0?' ▲':' ▼'):'')+'</th>'; }).join('')+'</tr></thead><tbody>'+
-    sorted(d.questions).map(function(q){ var f=q.flagP||q.flagDistractor; return '<tr class="'+(f?'fl':'')+'"><td><b>'+esc(q.id)+'</b></td><td>'+esc(q.text.length>110?q.text.slice(0,107)+'…':q.text)+'</td><td>'+q.domain+'</td><td>'+esc(q.pmpTask||'')+'</td><td>'+esc(q.approach||'')+'</td><td>'+esc(q.difficulty||'')+'</td><td>'+q.attempts+'</td><td><b>'+(q.p==null?'–':q.p.toFixed(2))+'</b>'+(q.flagP?' ⚑':'')+'</td><td>'+q.key+'</td><td>'+esc(q.topDistractor)+'</td><td>'+(q.topDistractor?pct(q.distractorShare):'–')+(q.flagDistractor?' ⚑':'')+'</td></tr>'; }).join('')+'</tbody></table></div>';
+    sorted(d.questions).map(function(q){ var f=q.flagP||q.flagDistractor; return '<tr class="'+(f?'fl':'')+'"><td><a href="#" data-qe="'+esc(q.id)+'" title="Edit this question"><b>'+esc(q.id)+'</b></a></td><td>'+esc(q.text.length>110?q.text.slice(0,107)+'…':q.text)+'</td><td>'+q.domain+'</td><td>'+esc(q.pmpTask||'')+'</td><td>'+esc(q.approach||'')+'</td><td>'+esc(q.difficulty||'')+'</td><td>'+q.attempts+'</td><td><b>'+(q.p==null?'–':q.p.toFixed(2))+'</b>'+(q.flagP?' ⚑':'')+'</td><td>'+q.key+'</td><td>'+esc(q.topDistractor)+'</td><td>'+(q.topDistractor?pct(q.distractorShare):'–')+(q.flagDistractor?' ⚑':'')+'</td></tr>'; }).join('')+'</tbody></table></div>';
   h+=flagsHtml(d);
   h+='<p class="note" style="margin-top:20px">All data lives in <a href="'+esc(d.sheetUrl)+'" target="_blank">the Google Sheet</a> (sheets Responses and Answers, same columns as the Power BI model). Blank answers count as wrong in the score and are left out of accuracy, as in report Table H.2.</p>';
   $('dash').innerHTML=h;
+  document.querySelectorAll('#dash [data-qe]').forEach(function(a){ a.onclick=function(e){ e.preventDefault(); qeOpen(a.getAttribute('data-qe')); }; });
   document.querySelectorAll('#qt th').forEach(function(th){ th.onclick=function(){ var k=th.getAttribute('data-k'); SORT.dir=SORT.k===k?-SORT.dir:1; SORT.k=k; draw(); }; });
+}
+/* ------------------------------------------------------------ edit, delete and restore questions
+ * Delete hides the question (Active = FALSE in the bank sheet): it leaves practice and new exams at once,
+ * past results keep it, and it can be restored. Saving new English text also refreshes its Arabic translation. */
+var QE={q:'',hidden:false};
+function toggleQE(){ var box=$('qe'); if(!box.classList.contains('hide')){ box.classList.add('hide'); return; } box.classList.remove('hide'); drawQESearch(); }
+function drawQESearch(){
+  var box=$('qe');
+  box.innerHTML='<div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Edit or delete '+EXAM+' questions</h2><button class="btn ghost small" id="qeClose">Close</button></div>'+
+    '<p class="note">Search by question ID (for example '+(EXAM==='CAPM'?'C031':'P067')+') or by words in the question. You can also click a question ID in the Question analysis table below. A deleted question disappears from practice and new exams straight away, but past results keep it and you can restore it.</p>'+
+    '<div class="row"><div style="flex:1;min-width:220px"><label for="qeQ">Search</label><input id="qeQ" style="width:100%" value="'+esc(QE.q)+'" placeholder="Question ID or words"></div>'+
+    '<div><label for="qeH" style="font-weight:400"><input type="checkbox" id="qeH"'+(QE.hidden?' checked':'')+'> Show deleted questions</label></div><div><button class="btn" id="qeGo">Search</button></div></div>'+
+    '<div id="qeList" style="margin-top:12px"></div>';
+  $('qeClose').onclick=toggleQE; $('qeGo').onclick=qeSearch; $('qeH').onchange=qeSearch;
+  $('qeQ').onkeydown=function(e){ if(e.key==='Enter') qeSearch(); };
+  qeSearch();
+}
+function qeSearch(){
+  QE.q=$('qeQ').value.trim(); QE.hidden=$('qeH').checked;
+  var out=$('qeList'), ex=EXAM; out.innerHTML='<div class="muted">Searching…</div>';
+  api('adminFindQuestions',TOKEN,ex,QE.q,QE.hidden).then(function(r){
+    if(ex!==EXAM || !$('qeList')) return;
+    var h='<p class="note">'+r.total+' question'+(r.total===1?'':'s')+(QE.q?' match':' in the '+esc(r.exam)+' bank')+(r.total>r.list.length?' · showing the first '+r.list.length+', type more to narrow it':'')+(r.hidden?' · '+r.hidden+' deleted':'')+'</p>';
+    if(r.list.length) h+='<div class="tablewrap"><table><thead><tr><th>ID</th><th>Task</th><th>Level</th><th>Question</th><th>State</th><th></th></tr></thead><tbody>'+
+      r.list.map(function(q){ return '<tr'+(q.active?'':' class="fl"')+'><td><b>'+esc(q.id)+'</b></td><td>'+esc(q.task)+'</td><td>'+esc(q.difficulty)+'</td><td>'+esc(q.text)+'</td><td>'+(q.active?'Active':'<b>Deleted</b>')+'</td><td><button class="btn ghost small" data-qe="'+esc(q.id)+'">Edit</button></td></tr>'; }).join('')+'</tbody></table></div>';
+    out.innerHTML=h;
+    out.querySelectorAll('[data-qe]').forEach(function(b){ b.onclick=function(){ qeOpen(b.getAttribute('data-qe')); }; });
+  }).catch(function(e){ out.innerHTML='<p class="bad-msg">'+esc(e.message)+'</p>'; });
+}
+function qeOpen(id, msg){
+  var box=$('qe'), ex=EXAM; box.classList.remove('hide');
+  if(!msg){ box.innerHTML='<div class="muted">Opening '+esc(id)+'…</div>'; box.scrollIntoView({behavior:'smooth',block:'start'}); }
+  api('adminGetQuestion',TOKEN,ex,id).then(function(q){ if(ex===EXAM) drawQEForm(q,msg); })
+    .catch(function(e){ box.innerHTML='<p class="bad-msg">'+esc(e.message)+'</p><button class="btn ghost" id="qeBack">← Back to search</button>'; $('qeBack').onclick=drawQESearch; });
+}
+function qeSel(id,list,v){ return '<select id="'+id+'">'+list.map(function(o){ return '<option value="'+esc(o[0])+'"'+(String(o[0]).toUpperCase()===String(v||'').toUpperCase()?' selected':'')+'>'+esc(o[1])+'</option>'; }).join('')+'</select>'; }
+function drawQEForm(q,msg){
+  var box=$('qe'), tasks=(q.exam==='CAPM'?CAPM_TASKS:PMP_TASKS).map(function(t){ return [t[0],t[0]+' · '+t[2]]; });
+  if(!tasks.some(function(t){ return t[0]===q.task; })) tasks.unshift([q.task,q.task+' (not a current task code)']);
+  function two(a){ return a.map(function(x){ return [x,x]; }); }
+  var h='<div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Edit '+esc(q.id)+' <span class="muted" style="font-weight:400;font-size:14px">'+esc(q.exam)+' · '+esc(q.status||'Bank')+' · '+(q.active?'Active':'<b style="color:var(--bad)">Deleted</b>')+'</span></h2><button class="btn ghost small" id="qeBack">← Back to search</button></div>';
+  if(msg) h+='<p class="'+(msg.bad?'bad-msg':'ok-msg')+'" style="margin-top:12px">'+esc(msg.text)+'</p>';
+  h+='<div class="qeg" style="margin-top:12px">'+
+     '<div style="grid-column:span 2"><label for="qeTask">Task</label>'+qeSel('qeTask',tasks,q.task)+'</div>'+
+     '<div><label for="qeAp">Approach</label>'+qeSel('qeAp',two(['Predictive','Agile','Hybrid','Any']),q.approach)+'</div>'+
+     '<div><label for="qeType">Item type</label>'+qeSel('qeType',two(['Scenario','Calculation','Knowledge']),q.itemType||'Scenario')+'</div>'+
+     '<div><label for="qeLvl">Difficulty</label>'+qeSel('qeLvl',two(['Easy','Medium','Hard']),q.difficulty)+'</div>'+
+     '<div><label for="qeKey">Correct option</label>'+qeSel('qeKey',two(['A','B','C','D']),q.key)+'</div></div>'+
+     '<div style="margin-top:12px"><label for="qeText">Question</label><textarea id="qeText" rows="4" dir="auto">'+esc(q.text)+'</textarea></div>'+
+     '<div style="margin-top:8px"><label>Options</label>'+['A','B','C','D'].map(function(k,i){ return '<div class="optrow"><b id="qeK'+k+'" class="'+(k===q.key?'key':'')+'">'+k+'</b><textarea id="qeO'+k+'" rows="2" dir="auto" aria-label="Option '+k+'">'+esc(q.options[i])+'</textarea></div>'; }).join('')+'</div>'+
+     '<div style="margin-top:12px"><label for="qeExp">Explanation</label><textarea id="qeExp" rows="3" dir="auto">'+esc(q.explanation)+'</textarea></div>';
+  h+=q.arabic ? '<details class="ar"><summary>Arabic translation (made automatically again when you save a change to the English text)</summary><div dir="rtl" style="margin-top:8px"><p>'+esc(q.arabic.text)+'</p><ol type="A">'+q.arabic.options.map(function(o){ return '<li>'+esc(o)+'</li>'; }).join('')+'</ol><p class="note">'+esc(q.arabic.explanation)+'</p></div></details>'
+              : '<p class="note" style="margin-top:12px">No Arabic translation yet. It is made when you save.</p>';
+  h+='<p class="note" style="margin-top:12px">Saving changes the question for practice and new exams. Past attempts keep the score they got.</p>'+
+     '<div class="row" style="margin-top:10px"><button class="btn" id="qeSave">Save changes</button>'+
+     (q.active?'<button class="btn danger" id="qeDel">Delete question</button>':'<button class="btn dark" id="qeRes">Restore question</button>')+'</div>';
+  box.innerHTML=h;
+  $('qeBack').onclick=drawQESearch;
+  $('qeKey').onchange=function(){ var v=this.value; ['A','B','C','D'].forEach(function(k){ $('qeK'+k).className=k===v?'key':''; }); };
+  $('qeSave').onclick=function(){
+    var b=this; b.disabled=true; b.textContent='Saving…';
+    var x={task:$('qeTask').value,approach:$('qeAp').value,itemType:$('qeType').value,difficulty:$('qeLvl').value,key:$('qeKey').value,
+           text:$('qeText').value,options:['A','B','C','D'].map(function(k){ return $('qeO'+k).value; }),explanation:$('qeExp').value};
+    api('adminUpdateQuestion',TOKEN,q.exam,q.id,x).then(function(r){
+      var t=r.changed.length?'Saved '+q.id+' ('+r.changed.length+' field'+(r.changed.length===1?'':'s')+' changed).'+(r.translated?' Arabic translation: '+r.translated:''):'Nothing to save: no field was changed.';
+      qeOpen(q.id,{text:t});
+    }).catch(function(e){ b.disabled=false; b.textContent='Save changes'; var m=box.querySelector('.qe-err'); if(!m){ m=document.createElement('p'); m.className='bad-msg qe-err'; b.parentNode.parentNode.insertBefore(m,b.parentNode); } m.textContent=e.message; });
+  };
+  var del=$('qeDel'), res=$('qeRes'), armed=null;
+  if(del) del.onclick=function(){
+    if(!armed){ del.textContent='Click again to delete '+q.id; armed=setTimeout(function(){ armed=null; if(del.isConnected) del.textContent='Delete question'; },5000); return; }
+    clearTimeout(armed); del.disabled=true; del.textContent='Deleting…';
+    api('adminSetActive',TOKEN,q.exam,q.id,false).then(function(){ qeOpen(q.id,{text:q.id+' is deleted: students no longer see it. Past results keep it. Use Restore to bring it back.'}); })
+      .catch(function(e){ del.disabled=false; del.textContent='Delete question'; qeOpen(q.id,{text:e.message,bad:true}); });
+  };
+  if(res) res.onclick=function(){
+    res.disabled=true; res.textContent='Restoring…';
+    api('adminSetActive',TOKEN,q.exam,q.id,true).then(function(){ qeOpen(q.id,{text:q.id+' is back in practice and new exams.'}); })
+      .catch(function(e){ res.disabled=false; res.textContent='Restore question'; qeOpen(q.id,{text:e.message,bad:true}); });
+  };
 }
 /* ------------------------------------------------------------ system speed (server response times) */
 var FN_LABEL={getConfig:'Open the site / switch exam',studentLogin:'Student sign-in',getPracticeSet:'Start practice',checkPractice:'Log a practice answer (background)',prepareExam:'Prepare an exam (while consent shows)',
   startExam:'Save exam start (background)',submitExam:'Submit an exam',getProgress:'My progress',getAttemptResult:'Open a past result',flagQuestion:'Report a question',
-  adminLogin:'Instructor login',adminStats:'Instructor dashboard',adminExport:'CSV download',adminAddQuestions:'Add questions',adminPerf:'This speed panel'};
+  adminLogin:'Instructor login',adminStats:'Instructor dashboard',adminExport:'CSV download',adminAddQuestions:'Add questions',adminPerf:'This speed panel',
+  adminFindQuestions:'Search questions (editor)',adminGetQuestion:'Open a question (editor)',adminUpdateQuestion:'Save a question (editor)',adminSetActive:'Delete / restore a question'};
 function ms(x){ return x==null?'–':(x>=1000?(x/1000).toFixed(1)+' s':x+' ms'); }
 function togglePerf(){ var el=$('perf'); if(!el.classList.contains('hide')){ el.classList.add('hide'); return; } el.classList.remove('hide'); loadPerf(); }
 function loadPerf(){
