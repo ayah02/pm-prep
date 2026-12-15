@@ -101,11 +101,12 @@ function shell(){
    '<div><label for="fMode">Exam</label><select id="fMode">'+modeOptions(EXAM_MODES[EXAM])+'</select></div>'+
    '<div><label for="fFrom">From</label><input type="date" id="fFrom"></div><div><label for="fTo">To</label><input type="date" id="fTo" value="'+today+'"></div>'+
    '<div><label for="fValid">Attempts</label><select id="fValid"><option value="1">Valid only (Table H.2)</option><option value="0">All attempts</option></select></div>'+
-   '<div><button class="btn" id="apply">Apply</button></div><div><button class="btn dark" id="addBtn">＋ Add questions</button></div><div style="flex:1"></div>'+
+   '<div><button class="btn" id="apply">Apply</button></div><div><button class="btn dark" id="addBtn">＋ Add questions</button></div><div><button class="btn ghost" id="perfBtn">⚡ System speed</button></div><div style="flex:1"></div>'+
    '<div><button class="btn ghost" id="expR">Download Responses CSV</button> <button class="btn ghost" id="expA">Download Answers CSV</button> <button class="btn ghost" id="expS">Download Students CSV</button></div></div></div>'+
    '<div id="addq" class="card white hide" style="margin-top:14px"></div>'+
+   '<div id="perf" class="card white hide" style="margin-top:14px"></div>'+
    '<div id="dash"><div class="center"><div class="muted">Loading…</div></div></div>';
-  $('addBtn').onclick=toggleAdd;
+  $('addBtn').onclick=toggleAdd; $('perfBtn').onclick=togglePerf;
   document.querySelectorAll('[data-exam]').forEach(function(b){ b.onclick=function(){ switchExam(b.getAttribute('data-exam')); }; });
   $('apply').onclick=load; $('expR').onclick=function(){ exportCsv('responses'); }; $('expA').onclick=function(){ exportCsv('answers'); }; $('expS').onclick=function(){ exportCsv('students'); };
 }
@@ -164,6 +165,27 @@ function draw(){
   h+='<p class="note" style="margin-top:20px">All data lives in <a href="'+esc(d.sheetUrl)+'" target="_blank">the Google Sheet</a> (sheets Responses and Answers, same columns as the Power BI model). Blank answers count as wrong in the score and are left out of accuracy, as in report Table H.2.</p>';
   $('dash').innerHTML=h;
   document.querySelectorAll('#qt th').forEach(function(th){ th.onclick=function(){ var k=th.getAttribute('data-k'); SORT.dir=SORT.k===k?-SORT.dir:1; SORT.k=k; draw(); }; });
+}
+/* ------------------------------------------------------------ system speed (server response times) */
+var FN_LABEL={getConfig:'Open the site / switch exam',studentLogin:'Student sign-in',getPracticeSet:'Start practice',checkPractice:'Check a practice answer',
+  startExam:'Start a mock exam',submitExam:'Submit an exam',getProgress:'My progress',getAttemptResult:'Open a past result',flagQuestion:'Report a question',
+  adminLogin:'Instructor login',adminStats:'Instructor dashboard',adminExport:'CSV download',adminAddQuestions:'Add questions',adminPerf:'This speed panel'};
+function ms(x){ return x==null?'–':(x>=1000?(x/1000).toFixed(1)+' s':x+' ms'); }
+function togglePerf(){ var el=$('perf'); if(!el.classList.contains('hide')){ el.classList.add('hide'); return; } el.classList.remove('hide'); loadPerf(); }
+function loadPerf(){
+  var el=$('perf'); el.innerHTML='<div class="muted">Loading…</div>';
+  api('adminPerf',TOKEN).then(function(p){
+    if(!p.calls){ el.innerHTML='<h3>System speed</h3><p class="muted">No requests logged yet. Times appear here as students use the site.</p>'; return; }
+    var h='<div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">System speed <span class="muted" style="font-weight:400">(server time per request, last '+p.calls+' requests since '+esc(String(p.since).slice(0,16).replace('T',' '))+')</span></h3><button class="btn ghost" id="perfRef">Refresh</button></div>';
+    h+='<div class="grid k4" style="margin-top:10px">'+kpi('Average',ms(p.avgMs),'target ≤ 2 s',p.avgMs<=2000)+kpi('Median',ms(p.medianMs),'half of requests are faster',null)+
+       kpi('95th percentile',ms(p.p95Ms),'target ≤ 4 s',p.p95Ms<=4000)+kpi('Errors',String(p.errors),'failed requests',p.errors===0)+'</div>';
+    var tot=p.cacheHits+p.sheetLoads;
+    h+='<p class="note">Question bank served from the cache in '+p.cacheHits+' of '+tot+' requests that needed it'+(tot?' ('+Math.round(p.cacheHits/tot*100)+'%)':'')+'. A sheet load happens after the bank is edited or after 6 hours.</p>';
+    h+='<div class="tablewrap"><table><thead><tr><th>Request</th><th>Calls</th><th>Average</th><th>Median</th><th>95%</th><th>Slowest</th></tr></thead><tbody>'+
+       p.byFunction.map(function(r){ var slow=r.avgMs>2000; return '<tr class="'+(slow?'fl':'')+'"><td><b>'+esc(FN_LABEL[r.fn]||r.fn)+'</b></td><td>'+r.calls+'</td><td><b>'+ms(r.avgMs)+'</b></td><td>'+ms(r.medianMs)+'</td><td>'+ms(r.p95Ms)+'</td><td>'+ms(r.maxMs)+'</td></tr>'; }).join('')+'</tbody></table></div>';
+    h+='<p class="note">Server time only: the student\'s connection adds about 1 s on top. Rows in red average over 2 s.</p>';
+    el.innerHTML=h; $('perfRef').onclick=loadPerf;
+  }).catch(function(e){ el.innerHTML='<p class="err">'+esc(e.message)+'</p>'; });
 }
 function sorted(list){ var k=SORT.k,dir=SORT.dir; return list.slice().sort(function(a,b){ var x=a[k],y=b[k]; if(x==null) return 1; if(y==null) return -1; return (x>y?1:x<y?-1:0)*dir; }); }
 function flagsHtml(d){
