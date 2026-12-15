@@ -181,30 +181,59 @@ function draw(){
 /* ------------------------------------------------------------ edit, delete and restore questions
  * Delete hides the question (Active = FALSE in the bank sheet): it leaves practice and new exams at once,
  * past results keep it, and it can be restored. Saving new English text also refreshes its Arabic translation. */
-var QE={q:'',hidden:false};
+var QE={q:'',hidden:false,all:null,exam:null,stale:true,armed:null};
 function toggleQE(){ var box=$('qe'); if(!box.classList.contains('hide')){ box.classList.add('hide'); return; } box.classList.remove('hide'); drawQESearch(); }
 function drawQESearch(){
   var box=$('qe');
   box.innerHTML='<div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Edit or delete '+EXAM+' questions</h2><button class="btn ghost small" id="qeClose">Close</button></div>'+
-    '<p class="note">Search by question ID (for example '+(EXAM==='CAPM'?'C031':'P067')+') or by words in the question. You can also click a question ID in the Question analysis table below. A deleted question disappears from practice and new exams straight away, but past results keep it and you can restore it.</p>'+
-    '<div class="row"><div style="flex:1;min-width:220px"><label for="qeQ">Search</label><input id="qeQ" style="width:100%" value="'+esc(QE.q)+'" placeholder="Question ID or words"></div>'+
-    '<div><label for="qeH" style="font-weight:400"><input type="checkbox" id="qeH"'+(QE.hidden?' checked':'')+'> Show deleted questions</label></div><div><button class="btn" id="qeGo">Search</button></div></div>'+
-    '<div id="qeList" style="margin-top:12px"></div>';
-  $('qeClose').onclick=toggleQE; $('qeGo').onclick=qeSearch; $('qeH').onchange=qeSearch;
-  $('qeQ').onkeydown=function(e){ if(e.key==='Enter') qeSearch(); };
-  qeSearch();
+    '<p class="note">All '+EXAM+' questions are listed below. Type an ID (for example '+(EXAM==='CAPM'?'C031':'P067')+') or words to filter the list. A deleted question disappears from practice and new exams straight away, but past results keep it and you can restore it.</p>'+
+    '<div class="row"><div style="flex:1;min-width:220px"><label for="qeQ">Filter</label><input id="qeQ" style="width:100%" value="'+esc(QE.q)+'" placeholder="Question ID or words" autocomplete="off"></div>'+
+    '<div><label for="qeH" style="font-weight:400"><input type="checkbox" id="qeH"'+(QE.hidden?' checked':'')+'> Show deleted questions</label></div></div>'+
+    '<div id="qeMsg"></div><div id="qeList" style="margin-top:12px"></div>';
+  $('qeClose').onclick=toggleQE;
+  var tm=null; $('qeQ').oninput=function(){ clearTimeout(tm); tm=setTimeout(function(){ QE.q=$('qeQ').value.trim(); renderQEList(); },120); };
+  $('qeH').onchange=function(){ QE.hidden=this.checked; renderQEList(); };
+  if(QE.all && QE.exam===EXAM && !QE.stale) return renderQEList();
+  var ex=EXAM; $('qeList').innerHTML='<div class="muted">Loading all '+ex+' questions…</div>';
+  api('adminFindQuestions',TOKEN,ex,'',true).then(function(r){
+    QE.all=r.list; QE.exam=ex; QE.stale=false;
+    if(ex===EXAM && $('qeList')) renderQEList();
+  }).catch(function(e){ if($('qeList')) $('qeList').innerHTML='<p class="bad-msg">'+esc(e.message)+'</p>'; });
 }
-function qeSearch(){
-  QE.q=$('qeQ').value.trim(); QE.hidden=$('qeH').checked;
-  var out=$('qeList'), ex=EXAM; out.innerHTML='<div class="muted">Searching…</div>';
-  api('adminFindQuestions',TOKEN,ex,QE.q,QE.hidden).then(function(r){
-    if(ex!==EXAM || !$('qeList')) return;
-    var h='<p class="note">'+r.total+' question'+(r.total===1?'':'s')+(QE.q?' match':' in the '+esc(r.exam)+' bank')+(r.total>r.list.length?' · showing the first '+r.list.length+', type more to narrow it':'')+(r.hidden?' · '+r.hidden+' deleted':'')+'</p>';
-    if(r.list.length) h+='<div class="tablewrap"><table><thead><tr><th>ID</th><th>Task</th><th>Level</th><th>Question</th><th>State</th><th></th></tr></thead><tbody>'+
-      r.list.map(function(q){ return '<tr'+(q.active?'':' class="fl"')+'><td><b>'+esc(q.id)+'</b></td><td>'+esc(q.task)+'</td><td>'+esc(q.difficulty)+'</td><td>'+esc(q.text)+'</td><td>'+(q.active?'Active':'<b>Deleted</b>')+'</td><td><button class="btn ghost small" data-qe="'+esc(q.id)+'">Edit</button></td></tr>'; }).join('')+'</tbody></table></div>';
-    out.innerHTML=h;
-    out.querySelectorAll('[data-qe]').forEach(function(b){ b.onclick=function(){ qeOpen(b.getAttribute('data-qe')); }; });
-  }).catch(function(e){ out.innerHTML='<p class="bad-msg">'+esc(e.message)+'</p>'; });
+function renderQEList(){
+  var out=$('qeList'); if(!out||!QE.all) return;
+  var q=QE.q.toLowerCase(), del=QE.all.filter(function(x){ return !x.active; }).length;
+  var list=QE.all.filter(function(x){ return (QE.hidden||x.active) && (!q || x.id.toLowerCase().indexOf(q)>=0 || x.text.toLowerCase().indexOf(q)>=0); });
+  var h='<p class="note">'+list.length+' of '+QE.all.length+' questions'+(del?' · '+del+' deleted'+(QE.hidden?'':' (tick "Show deleted" to see them)'):'')+'</p>';
+  if(list.length) h+='<div class="tablewrap" style="max-height:600px"><table><thead><tr><th>ID</th><th>Task</th><th>Level</th><th>Question</th><th style="width:190px"></th></tr></thead><tbody>'+
+    list.map(function(x){
+      var t=x.text.length>170?x.text.slice(0,167)+'…':x.text;
+      return '<tr'+(x.active?'':' class="fl"')+' data-row="'+esc(x.id)+'"><td><b>'+esc(x.id)+'</b>'+(x.active?'':'<div class="flag" style="margin:0">Deleted</div>')+'</td><td>'+esc(x.task)+'</td><td>'+esc(x.difficulty)+'</td><td>'+esc(t)+'</td>'+
+        '<td style="white-space:nowrap"><button class="btn ghost small" data-qe="'+esc(x.id)+'">Edit</button> '+
+        (x.active?'<button class="btn danger small" data-qd="'+esc(x.id)+'">Delete</button>':'<button class="btn dark small" data-qr="'+esc(x.id)+'">Restore</button>')+'</td></tr>';
+    }).join('')+'</tbody></table></div>';
+  out.innerHTML=h;
+  out.querySelectorAll('[data-qe]').forEach(function(b){ b.onclick=function(){ qeOpen(b.getAttribute('data-qe')); }; });
+  out.querySelectorAll('[data-qd]').forEach(function(b){ b.onclick=function(){ qeQuickActive(b,b.getAttribute('data-qd'),false); }; });
+  out.querySelectorAll('[data-qr]').forEach(function(b){ b.onclick=function(){ qeQuickActive(b,b.getAttribute('data-qr'),true); }; });
+}
+function qeItem(id){ return (QE.all||[]).filter(function(x){ return x.id===id; })[0]; }
+function qeQuickActive(btn,id,active){
+  if(!active && QE.armed!==btn){   // delete needs a second click within 4 seconds
+    if(QE.armed && QE.armed.isConnected) QE.armed.textContent='Delete';
+    QE.armed=btn; btn.textContent='Sure? Click again';
+    setTimeout(function(){ if(QE.armed===btn){ QE.armed=null; if(btn.isConnected) btn.textContent='Delete'; } },4000);
+    return;
+  }
+  QE.armed=null; btn.disabled=true; btn.textContent=active?'Restoring…':'Deleting…';
+  var ex=EXAM;
+  api('adminSetActive',TOKEN,ex,id,active).then(function(){
+    var it=qeItem(id); if(it) it.active=active;
+    renderQEList();
+    var m=$('qeMsg'); if(!m) return;
+    m.innerHTML='<p class="ok-msg" style="margin-top:12px">'+esc(id)+(active?' is back in practice and new exams.':' is deleted: students no longer see it. ')+(active?'':'<a href="#" id="qeUndo">Undo</a>')+'</p>';
+    var u=$('qeUndo'); if(u) u.onclick=function(e){ e.preventDefault(); m.innerHTML=''; var b2=document.createElement('button'); qeQuickActive(b2,id,true); };
+  }).catch(function(e){ btn.disabled=false; btn.textContent=active?'Restore':'Delete'; var m=$('qeMsg'); if(m) m.innerHTML='<p class="bad-msg" style="margin-top:12px">'+esc(e.message)+'</p>'; });
 }
 function qeOpen(id, msg){
   var box=$('qe'), ex=EXAM; box.classList.remove('hide');
@@ -242,6 +271,7 @@ function drawQEForm(q,msg){
            text:$('qeText').value,options:['A','B','C','D'].map(function(k){ return $('qeO'+k).value; }),explanation:$('qeExp').value};
     api('adminUpdateQuestion',TOKEN,q.exam,q.id,x).then(function(r){
       var t=r.changed.length?'Saved '+q.id+' ('+r.changed.length+' field'+(r.changed.length===1?'':'s')+' changed).'+(r.translated?' Arabic translation: '+r.translated:''):'Nothing to save: no field was changed.';
+      if(r.changed.length) QE.stale=true;
       qeOpen(q.id,{text:t});
     }).catch(function(e){ b.disabled=false; b.textContent='Save changes'; var m=box.querySelector('.qe-err'); if(!m){ m=document.createElement('p'); m.className='bad-msg qe-err'; b.parentNode.parentNode.insertBefore(m,b.parentNode); } m.textContent=e.message; });
   };
@@ -249,12 +279,12 @@ function drawQEForm(q,msg){
   if(del) del.onclick=function(){
     if(!armed){ del.textContent='Click again to delete '+q.id; armed=setTimeout(function(){ armed=null; if(del.isConnected) del.textContent='Delete question'; },5000); return; }
     clearTimeout(armed); del.disabled=true; del.textContent='Deleting…';
-    api('adminSetActive',TOKEN,q.exam,q.id,false).then(function(){ qeOpen(q.id,{text:q.id+' is deleted: students no longer see it. Past results keep it. Use Restore to bring it back.'}); })
+    api('adminSetActive',TOKEN,q.exam,q.id,false).then(function(){ var it=qeItem(q.id); if(it) it.active=false; qeOpen(q.id,{text:q.id+' is deleted: students no longer see it. Past results keep it. Use Restore to bring it back.'}); })
       .catch(function(e){ del.disabled=false; del.textContent='Delete question'; qeOpen(q.id,{text:e.message,bad:true}); });
   };
   if(res) res.onclick=function(){
     res.disabled=true; res.textContent='Restoring…';
-    api('adminSetActive',TOKEN,q.exam,q.id,true).then(function(){ qeOpen(q.id,{text:q.id+' is back in practice and new exams.'}); })
+    api('adminSetActive',TOKEN,q.exam,q.id,true).then(function(){ var it=qeItem(q.id); if(it) it.active=true; qeOpen(q.id,{text:q.id+' is back in practice and new exams.'}); })
       .catch(function(e){ res.disabled=false; res.textContent='Restore question'; qeOpen(q.id,{text:e.message,bad:true}); });
   };
 }
