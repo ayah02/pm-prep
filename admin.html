@@ -167,8 +167,8 @@ function draw(){
   document.querySelectorAll('#qt th').forEach(function(th){ th.onclick=function(){ var k=th.getAttribute('data-k'); SORT.dir=SORT.k===k?-SORT.dir:1; SORT.k=k; draw(); }; });
 }
 /* ------------------------------------------------------------ system speed (server response times) */
-var FN_LABEL={getConfig:'Open the site / switch exam',studentLogin:'Student sign-in',getPracticeSet:'Start practice',checkPractice:'Check a practice answer',
-  startExam:'Start a mock exam',submitExam:'Submit an exam',getProgress:'My progress',getAttemptResult:'Open a past result',flagQuestion:'Report a question',
+var FN_LABEL={getConfig:'Open the site / switch exam',studentLogin:'Student sign-in',getPracticeSet:'Start practice',checkPractice:'Log a practice answer (background)',prepareExam:'Prepare an exam (while consent shows)',
+  startExam:'Save exam start (background)',submitExam:'Submit an exam',getProgress:'My progress',getAttemptResult:'Open a past result',flagQuestion:'Report a question',
   adminLogin:'Instructor login',adminStats:'Instructor dashboard',adminExport:'CSV download',adminAddQuestions:'Add questions',adminPerf:'This speed panel'};
 function ms(x){ return x==null?'–':(x>=1000?(x/1000).toFixed(1)+' s':x+' ms'); }
 function togglePerf(){ var el=$('perf'); if(!el.classList.contains('hide')){ el.classList.add('hide'); return; } el.classList.remove('hide'); loadPerf(); }

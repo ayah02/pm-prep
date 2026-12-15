@@ -240,10 +240,41 @@ function pct(x){ return x==null||isNaN(x) ? '–' : Math.round(x*100)+'%'; }
 function modeLabel(k){ return S.lang==='ar' ? (MODE_AR[k]||k) : (S.cfg && S.cfg.modeLabels && S.cfg.modeLabels[k]) || (S.cfg && S.cfg.modes[k] ? S.cfg.modes[k].label : k); }
 function domName(d){ return S.lang==='ar' ? (DOM_AR[S.track]||{})[d] : S.cfg.domains[d]; }
 function domList(){ return (S.cfg && S.cfg.domainList) || [1,2,3]; }
+function trackOfCfg(c){ return c && c.modes && Object.keys(c.modes).some(function(k){ return /^capm_/.test(k); }) ? 'CAPM' : 'PMP'; }
 function trackOfMode(m){ return /^capm_/.test(String(m||'')) ? 'CAPM' : 'PMP'; }
+/* speed: config, progress and the next practice set come from the device first and refresh in the background */
+function fetchCfg(x){
+  return api('getConfig',x).then(function(c){ var old=store('cfg_'+x); S.cfgs[x]=c; store('cfg_'+x,c); c._changed=JSON.stringify(old)!==JSON.stringify(c); return c; });
+}
 function loadCfg(x){
   if(S.cfgs[x]) return Promise.resolve(S.cfgs[x]);
-  return api('getConfig',x).then(function(c){ S.cfgs[x]=c; return c; });
+  var c0=store('cfg_'+x);
+  if(c0){ S.cfgs[x]=c0; fetchCfg(x).catch(function(){}); return Promise.resolve(c0); }
+  return fetchCfg(x);
+}
+function progKey(tr){ return 'prog_'+(S.uid||'x')+'_'+tr; }
+function getProgressFast(tr, draw){   // draws the saved copy at once, then the fresh one
+  var p0=store(progKey(tr)); if(p0) draw(p0,true);
+  return api('getProgress',S.sid,tr).then(function(p){ store(progKey(tr),p); draw(p,false); return p; });
+}
+/* practice answers are logged in the background; failed logs wait in a queue and are sent later */
+function logPractice(qid, sel){
+  api('checkPractice',S.sid,qid,sel).then(flushPracticeLog).catch(function(){ var q=store('plog')||[]; q.push([qid,sel]); store('plog',q.slice(-200)); });
+}
+var FLUSHING=false;
+function flushPracticeLog(){
+  var q=store('plog')||[]; if(!q.length||FLUSHING||!S.sid) return; FLUSHING=true;
+  var it=q[0];
+  api('checkPractice',S.sid,it[0],it[1]).then(function(){ var q2=store('plog')||[]; q2.shift(); store('plog',q2); FLUSHING=false; flushPracticeLog(); })
+    .catch(function(e){ FLUSHING=false; if(/sign in|not found|Choose/i.test(e&&e.message||'')){ var q2=store('plog')||[]; q2.shift(); store('plog',q2); } });
+}
+function practiceFilters(f){ return {domain:f.fDom||'',approach:f.fPmp||'',lecture:f.fLec||'',difficulty:f.fDiff||'',count:f.fCount||'10',scenarioOnly:!!f.fTaught,weak:!!f.fWeak}; }
+function prefetchPractice(filters){
+  var f=JSON.parse(JSON.stringify(filters)); f.exam=S.track;
+  var key=JSON.stringify(f);
+  if(S.pre && S.pre.key===key && !S.pre.used) return;
+  var pre={key:key, used:false}; pre.p=api('getPracticeSet',S.sid,f); pre.p.catch(function(){ if(S.pre===pre) S.pre=null; });
+  S.pre=pre;
 }
 function setTrack(x, then){
   if(TRACKS.indexOf(x)<0) x='PMP';
@@ -432,7 +463,7 @@ function viewHome(){
   app().querySelectorAll('[data-pd]').forEach(function(a){ a.onclick=function(e){ e.preventDefault(); startPractice({domain:a.getAttribute('data-pd'),difficulty:a.getAttribute('data-pl'),count:10}); }; });
   document.getElementById('saveNick').onclick=function(){ S.nick=document.getElementById('nick').value.trim().slice(0,30); store('nick',S.nick); toast('✓'); };
   var tr=S.track;
-  api('getProgress',S.sid,tr).then(function(p){
+  getProgressFast(tr,function(p){
     if(tr!==S.track) return;
     S.progress=p;
     var a=document.getElementById('hsA'); if(!a) return;
@@ -440,7 +471,7 @@ function viewHome(){
     document.getElementById('hsC').textContent=p.weak.length?lecName(p.weak[0].lecture,p.weak[0].name):t('none');
   }).catch(function(){});
 }
-function resumeExam(saved){ setTrack(saved.exam||trackOfMode(saved.mode), function(){ S.exam=saved; go('exam-run'); }); }
+function resumeExam(saved){ setTrack(saved.exam||trackOfMode(saved.mode), function(){ S.exam=saved; go('exam-run'); if(saved.pending) confirmStart(saved).catch(function(){}); }); }
 function bindGo(){ app().querySelectorAll('[data-go]').forEach(function(b){ b.onclick=function(){ go(b.getAttribute('data-go')); }; }); }
 
 /* ------------------------------------------------------------ practice */
@@ -458,17 +489,21 @@ function viewPracticeSetup(){
   app().innerHTML=h;
   ['fDom','fPmp','fLec','fDiff','fCount'].forEach(function(id){ if(last[id]) document.getElementById(id).value=last[id]; });
   document.getElementById('fTaught').checked=!!last.fTaught; document.getElementById('fWeak').checked=!!last.fWeak;
+  prefetchPractice(practiceFilters(last));
   document.getElementById('fDom').onchange=function(){ var d=this.value; document.querySelectorAll('#fLec option[data-d]').forEach(function(o){ o.hidden = d && o.getAttribute('data-d')!==d; }); var sel=document.getElementById('fLec'); if(sel.selectedOptions[0] && sel.selectedOptions[0].hidden) sel.value=''; };
   document.getElementById('pBegin').onclick=function(){
     var f={fDom:val('fDom'),fPmp:val('fPmp'),fLec:val('fLec'),fDiff:val('fDiff'),fCount:val('fCount'),fTaught:chk('fTaught'),fWeak:chk('fWeak')}; store('pfilters_'+S.track,f);
-    startPractice({domain:f.fDom,approach:f.fPmp,lecture:f.fLec,difficulty:f.fDiff,count:f.fCount,scenarioOnly:f.fTaught,weak:f.fWeak});
+    startPractice(practiceFilters(f));
   };
 }
 function val(id){ return document.getElementById(id).value; } function chk(id){ return document.getElementById(id).checked; }
 function startPractice(filters){
   filters.exam=S.track;
+  var key=JSON.stringify(filters), req;
+  if(S.pre && S.pre.key===key && !S.pre.used){ S.pre.used=true; req=S.pre.p; } else req=api('getPracticeSet',S.sid,filters);
   loading();
-  api('getPracticeSet',S.sid,filters).then(function(qs){
+  req.then(function(qs){
+    var nf=JSON.parse(key); delete nf.exam; prefetchPractice(nf);   // the next round is ready too
     if(!qs.length){ toast(S.lang==='ar'?'ما فيه أسئلة بهذي الاختيارات.':'No questions match these filters.'); go('practice'); return; }
     S.practice={qs:qs,i:0,sel:null,fb:null,right:0,filters:filters,seed:newId()}; go('practice-run');
   }).catch(function(e){ toast(e.message||t('loadErr')); go('practice'); });
@@ -493,6 +528,10 @@ function viewPracticeRun(){
   app().querySelectorAll('.opt').forEach(function(b){ b.onclick=function(){ if(P.fb) return; P.sel=b.getAttribute('data-k'); viewPracticeRun(); }; });
   var cb=document.getElementById('checkBtn'); if(cb) cb.onclick=function(){
     cb.disabled=true;
+    if(q.key){   // instant: the set carries the answer; the attempt is logged in the background
+      P.fb={correct:P.sel===q.key, key:q.key, explanation:q.explanation, explanationAr:q.explanationAr||''}; if(P.fb.correct) P.right++;
+      logPractice(q.id,P.sel); viewPracticeRun(); return;
+    }
     api('checkPractice',S.sid,q.id,P.sel).then(function(r){ P.fb=r; if(r.correct) P.right++; viewPracticeRun(); }).catch(function(e){ cb.disabled=false; toast(e.message||t('loadErr')); });
   };
   var nb=document.getElementById('nextBtn'); if(nb) nb.onclick=function(){ if(P.i+1<P.qs.length){ P.i++; P.sel=null; P.fb=null; viewPracticeRun(); window.scrollTo(0,0);} else go('practice-done'); };
@@ -533,14 +572,44 @@ function consent(mode){
   var m=document.createElement('div'); m.className='modal';
   m.innerHTML='<div class="box" role="dialog" aria-modal="true" aria-labelledby="cT"><h3 id="cT">'+esc(t('consentTitle'))+'</h3><p>'+esc(t('consent'))+'</p><p class="muted">'+S.cfg.modes[mode].total+' '+esc(t('questions'))+' · '+S.cfg.modes[mode].minutes+' '+esc(t('minutes'))+'</p><div class="row" style="justify-content:flex-end"><button class="btn ghost small" id="cC">'+esc(t('cancel'))+'</button><button class="btn" id="cOk">'+esc(t('agree'))+'</button></div></div>';
   document.body.appendChild(m); m.querySelector('#cOk').focus();
+  var prep=api('prepareExam',S.sid,mode); prep.catch(function(){});
   m.querySelector('#cC').onclick=function(){ m.remove(); };
   m.querySelector('#cOk').onclick=function(){
     m.remove(); loading();
+    prep.then(function(x){
+      x.answers={}; x.marked={}; x.idx=0; x.deadline=Date.now()+x.minutes*60000; x.exam=x.exam||S.track; x.pending=true;
+      S.exam=x; store('exam',x); go('exam-run'); confirmStart(x).catch(function(){});
+    }).catch(function(){ startExamOld(mode); });
+  };
+}
+function startExamOld(mode){
     api('startExam',S.sid,S.nick,mode).then(function(x){
       x.answers={}; x.marked={}; x.idx=0; x.deadline=Date.now()+x.minutes*60000; x.exam=x.exam||S.track;
       S.exam=x; store('exam',x); go('exam-run');
     }).catch(function(e){ toast(e.message||t('loadErr')); go('exam'); });
-  };
+}
+/* writes the prepared exam's session on the server; retried until it succeeds, and awaited before submitting */
+var STARTING=null;
+function confirmStart(E){
+  if(!E || !E.pending) return Promise.resolve(E);
+  if(STARTING && STARTING.rid===E.responseId) return STARTING.p;
+  var rid=E.responseId, ids=E.questions.map(function(q){ return q.id; });
+  var p=api('startExam',S.sid,S.nick,E.mode,rid,ids).then(function(r){
+    STARTING=null;
+    if(r.responseId!==rid){   // the server could not use the prepared set: switch to the questions it saved
+      E.responseId=r.responseId; E.questions=r.questions; E.idx=0;
+      var keep={}; r.questions.forEach(function(q){ if(E.answers[q.id]) keep[q.id]=E.answers[q.id]; }); E.answers=keep;
+      if(S.view==='exam-run') viewExamRun();
+    }
+    E.pending=false; if(S.exam===E) store('exam',E);
+    return E;
+  }, function(e){
+    STARTING=null;
+    if(/sign in|another session|Unknown exam/i.test(e&&e.message||'')) throw e;
+    return new Promise(function(res){ setTimeout(res,3000); }).then(function(){ return confirmStart(E); });
+  });
+  STARTING={rid:rid,p:p};
+  return p;
 }
 var TICK=null;
 function viewExamRun(){
@@ -591,7 +660,7 @@ var SUBMITTING=false;
 function doSubmit(auto){
   if(SUBMITTING||!S.exam) return; SUBMITTING=true; clearInterval(TICK);
   var E=S.exam; loading(t('submitting'));
-  api('submitExam',S.sid,E.responseId,E.answers,S.nick).then(function(r){
+  confirmStart(E).then(function(){ return api('submitExam',S.sid,E.responseId,E.answers,S.nick); }).then(function(r){
     SUBMITTING=false; store('exam',null); S.exam=null; S.result=r; if(auto) toast(t('timeUp')); go('result');
   }).catch(function(e){ SUBMITTING=false; toast(e.message||t('loadErr')); S.view='exam-run'; viewExamRun(); });
 }
@@ -626,7 +695,7 @@ function viewResult(){
 function viewProgress(){
   loading();
   var tr=S.track;
-  api('getProgress',S.sid,tr).then(function(p){
+  getProgressFast(tr,function(p){
     if(tr!==S.track||S.view!=='progress') return;
     S.progress=p;
     var h='<h1>'+esc(t('progressTitle'))+'</h1><div class="trackline"><span class="chip">'+esc(S.track)+'</span></div><div class="grid g3"><div class="card"><div class="muted">'+esc(t('answered'))+'</div><div class="stat">'+p.answered+'</div></div><div class="card"><div class="muted">'+esc(t('accuracy'))+'</div><div class="stat">'+(p.answered?pct(p.correct/p.answered):'–')+'</div></div><div class="card"><div class="muted">'+esc(t('attempts'))+'</div><div class="stat">'+p.attempts.length+'</div></div></div>';
@@ -639,7 +708,7 @@ function viewProgress(){
     app().innerHTML=h;
     var wb=document.getElementById('weakBtn'); if(wb) wb.onclick=function(){ startPractice({weak:true,count:10}); };
     app().querySelectorAll('[data-r]').forEach(function(b){ b.onclick=function(){ loading(); api('getAttemptResult',S.sid,b.getAttribute('data-r')).then(function(r){ S.result=r; S.reviewFilter='all'; go('result'); }).catch(function(e){ toast(e.message); go('progress'); }); }; });
-  }).catch(function(e){ app().innerHTML='<p>'+esc(e.message||t('loadErr'))+'</p>'; });
+  }).catch(function(e){ if(!store(progKey(tr))) app().innerHTML='<p>'+esc(e.message||t('loadErr'))+'</p>'; });
 }
 
 /* ------------------------------------------------------------ boot */
@@ -650,13 +719,21 @@ function viewProgress(){
   document.getElementById('brand').onclick=function(){ go('home'); };
   document.getElementById('brand').onkeydown=function(e){ if(e.key==='Enter') go('home'); };
   var saved0=store('exam'); if(saved0) S.track=saved0.exam||trackOfMode(saved0.mode);
-  api('getConfig',S.track).then(function(c){
+  var drawn=false;
+  function apply(c){
     S.cfg=c; S.cfgs[S.track]=c; document.getElementById('appName').textContent=c.appName; document.title=c.appName;
-    if(c.logoUrl){ document.getElementById('markBox').outerHTML='<img src="'+esc(c.logoUrl)+'" alt="">'; }
+    var mb=document.getElementById('markBox'); if(c.logoUrl && mb){ mb.outerHTML='<img src="'+esc(c.logoUrl)+'" alt="">'; }
     document.getElementById('foot').textContent=c.footer;
     var saved=store('exam'); if(saved){ S.exam=saved; }
-    render();
-  }).catch(function(e){ app().innerHTML='<div class="center"><div><h2>'+esc(e.message||'Error')+'</h2></div></div>'; });
+  }
+  var c0=store('cfg_'+S.track);
+  if(c0){ apply(c0); render(); drawn=true; }
+  fetchCfg(S.track).then(function(c){
+    if(!drawn){ apply(c); render(); }
+    else if(c._changed && ['home','practice','exam','progress'].indexOf(S.view)>=0 && S.track===trackOfCfg(c)){ apply(c); render(); }
+    TRACKS.forEach(function(x){ if(x!==S.track && !store('cfg_'+x)) fetchCfg(x).catch(function(){}); });
+    if(S.sid){ flushPracticeLog(); if(S.exam && S.exam.pending) confirmStart(S.exam).catch(function(){}); }
+  }).catch(function(e){ if(!drawn) app().innerHTML='<div class="center"><div><h2>'+esc(e.message||'Error')+'</h2></div></div>'; });
 })();
 </script>
 </body>
