@@ -55,6 +55,9 @@
   .ok-msg{background:var(--ok-soft);color:var(--ok);border-radius:10px;padding:10px 12px;font-weight:600}
   .bad-msg{background:var(--bad-soft);color:var(--bad);border-radius:10px;padding:10px 12px}
   .btn.small{min-height:32px;padding:5px 12px;font-size:13px}
+  .bulkbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--brand-soft);border:1.5px solid var(--brand);border-radius:10px;padding:8px 12px;margin:0 0 10px}
+  tr.selrow td{background:var(--brand-soft)}
+  input[type=checkbox]{width:17px;height:17px;cursor:pointer}
   .btn.danger{background:var(--bad);color:#fff}
   textarea{padding:8px 10px;border:1.5px solid var(--line);border-radius:9px;font:inherit;width:100%;resize:vertical;background:#fff}
   .qeg{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
@@ -181,7 +184,7 @@ function draw(){
 /* ------------------------------------------------------------ edit, delete and restore questions
  * Delete hides the question (Active = FALSE in the bank sheet): it leaves practice and new exams at once,
  * past results keep it, and it can be restored. Saving new English text also refreshes its Arabic translation. */
-var QE={q:'',hidden:false,all:null,exam:null,stale:true,armed:null};
+var QE={q:'',hidden:false,all:null,exam:null,stale:true,armed:null,sel:{}};
 function toggleQE(){ var box=$('qe'); if(!box.classList.contains('hide')){ box.classList.add('hide'); return; } box.classList.remove('hide'); drawQESearch(); }
 function drawQESearch(){
   var box=$('qe');
@@ -196,6 +199,7 @@ function drawQESearch(){
   if(QE.all && QE.exam===EXAM && !QE.stale) return renderQEList();
   var ex=EXAM; $('qeList').innerHTML='<div class="muted">Loading all '+ex+' questions…</div>';
   api('adminFindQuestions',TOKEN,ex,'',true).then(function(r){
+    if(QE.exam!==ex) QE.sel={};
     QE.all=r.list; QE.exam=ex; QE.stale=false;
     if(ex===EXAM && $('qeList')) renderQEList();
   }).catch(function(e){ if($('qeList')) $('qeList').innerHTML='<p class="bad-msg">'+esc(e.message)+'</p>'; });
@@ -204,11 +208,12 @@ function renderQEList(){
   var out=$('qeList'); if(!out||!QE.all) return;
   var q=QE.q.toLowerCase(), del=QE.all.filter(function(x){ return !x.active; }).length;
   var list=QE.all.filter(function(x){ return (QE.hidden||x.active) && (!q || x.id.toLowerCase().indexOf(q)>=0 || x.text.toLowerCase().indexOf(q)>=0); });
-  var h='<p class="note">'+list.length+' of '+QE.all.length+' questions'+(del?' · '+del+' deleted'+(QE.hidden?'':' (tick "Show deleted" to see them)'):'')+'</p>';
-  if(list.length) h+='<div class="tablewrap" style="max-height:600px"><table><thead><tr><th>ID</th><th>Task</th><th>Level</th><th>Question</th><th style="width:190px"></th></tr></thead><tbody>'+
+  var allSel=list.length && list.every(function(x){ return QE.sel[x.id]; });
+  var h='<p class="note">'+list.length+' of '+QE.all.length+' questions'+(del?' · '+del+' deleted'+(QE.hidden?'':' (tick "Show deleted" to see them)'):'')+'. Tick questions to delete several at once.</p><div id="qeBulk"></div>';
+  if(list.length) h+='<div class="tablewrap" style="max-height:600px"><table><thead><tr><th style="width:34px;cursor:default"><input type="checkbox" id="qeAll" aria-label="Select all questions shown"'+(allSel?' checked':'')+'></th><th>ID</th><th>Task</th><th>Level</th><th>Question</th><th style="width:190px"></th></tr></thead><tbody>'+
     list.map(function(x){
-      var t=x.text.length>170?x.text.slice(0,167)+'…':x.text;
-      return '<tr'+(x.active?'':' class="fl"')+' data-row="'+esc(x.id)+'"><td><b>'+esc(x.id)+'</b>'+(x.active?'':'<div class="flag" style="margin:0">Deleted</div>')+'</td><td>'+esc(x.task)+'</td><td>'+esc(x.difficulty)+'</td><td>'+esc(t)+'</td>'+
+      var t=x.text.length>170?x.text.slice(0,167)+'…':x.text, on=!!QE.sel[x.id];
+      return '<tr class="'+(x.active?'':'fl ')+(on?'selrow':'')+'" data-row="'+esc(x.id)+'"><td><input type="checkbox" data-qs="'+esc(x.id)+'" aria-label="Select '+esc(x.id)+'"'+(on?' checked':'')+'></td><td><b>'+esc(x.id)+'</b>'+(x.active?'':'<div class="flag" style="margin:0">Deleted</div>')+'</td><td>'+esc(x.task)+'</td><td>'+esc(x.difficulty)+'</td><td>'+esc(t)+'</td>'+
         '<td style="white-space:nowrap"><button class="btn ghost small" data-qe="'+esc(x.id)+'">Edit</button> '+
         (x.active?'<button class="btn danger small" data-qd="'+esc(x.id)+'">Delete</button>':'<button class="btn dark small" data-qr="'+esc(x.id)+'">Restore</button>')+'</td></tr>';
     }).join('')+'</tbody></table></div>';
@@ -216,6 +221,44 @@ function renderQEList(){
   out.querySelectorAll('[data-qe]').forEach(function(b){ b.onclick=function(){ qeOpen(b.getAttribute('data-qe')); }; });
   out.querySelectorAll('[data-qd]').forEach(function(b){ b.onclick=function(){ qeQuickActive(b,b.getAttribute('data-qd'),false); }; });
   out.querySelectorAll('[data-qr]').forEach(function(b){ b.onclick=function(){ qeQuickActive(b,b.getAttribute('data-qr'),true); }; });
+  out.querySelectorAll('[data-qs]').forEach(function(c){ c.onchange=function(){
+    var id=c.getAttribute('data-qs'); if(c.checked) QE.sel[id]=true; else delete QE.sel[id];
+    c.closest('tr').classList.toggle('selrow',c.checked);
+    var all=$('qeAll'); if(all) all.checked=list.every(function(x){ return QE.sel[x.id]; });
+    drawQEBulk();
+  }; });
+  var all=$('qeAll'); if(all) all.onchange=function(){ var on=all.checked; list.forEach(function(x){ if(on) QE.sel[x.id]=true; else delete QE.sel[x.id]; }); renderQEList(); };
+  drawQEBulk();
+}
+function drawQEBulk(){
+  var el=$('qeBulk'); if(!el) return;
+  var ids=Object.keys(QE.sel).filter(function(id){ return qeItem(id); });
+  if(!ids.length){ el.innerHTML=''; return; }
+  var act=ids.filter(function(id){ return qeItem(id).active; }), gone=ids.filter(function(id){ return !qeItem(id).active; });
+  el.innerHTML='<div class="bulkbar"><b>'+ids.length+' selected</b>'+
+    (act.length?'<button class="btn danger small" id="qeBD">Delete selected ('+act.length+')</button>':'')+
+    (gone.length?'<button class="btn dark small" id="qeBR">Restore selected ('+gone.length+')</button>':'')+
+    '<button class="btn ghost small" id="qeBC">Clear selection</button></div>';
+  $('qeBC').onclick=function(){ QE.sel={}; renderQEList(); };
+  var bd=$('qeBD'), br=$('qeBR');
+  if(bd) bd.onclick=function(){
+    if(!bd.getAttribute('data-armed')){ bd.setAttribute('data-armed','1'); bd.textContent='Sure? Delete '+act.length+' question'+(act.length===1?'':'s');
+      setTimeout(function(){ if(bd.isConnected){ bd.removeAttribute('data-armed'); bd.textContent='Delete selected ('+act.length+')'; } },4000); return; }
+    qeBulkActive(bd,act,false);
+  };
+  if(br) br.onclick=function(){ qeBulkActive(br,gone,true); };
+}
+function qeBulkActive(btn,ids,active){
+  btn.disabled=true; btn.textContent=active?'Restoring…':'Deleting…';
+  var ex=EXAM;
+  api('adminSetActiveMany',TOKEN,ex,ids,active).then(function(r){
+    r.ids.forEach(function(id){ var it=qeItem(id); if(it) it.active=active; delete QE.sel[id]; });
+    renderQEList();
+    var m=$('qeMsg'); if(!m) return;
+    var n=r.ids.length, w=n+' question'+(n===1?'':'s');
+    m.innerHTML='<p class="ok-msg" style="margin-top:12px">'+(active?w+' restored: back in practice and new exams.':w+' deleted: students no longer see '+(n===1?'it':'them')+'. <a href="#" id="qeUndoMany">Undo</a>')+'</p>';
+    var u=$('qeUndoMany'); if(u) u.onclick=function(e){ e.preventDefault(); m.innerHTML='<p class="note" style="margin-top:12px">Restoring…</p>'; qeBulkActive(document.createElement('button'),r.ids,true); };
+  }).catch(function(e){ btn.disabled=false; btn.textContent=active?'Restore selected':'Delete selected'; var m=$('qeMsg'); if(m) m.innerHTML='<p class="bad-msg" style="margin-top:12px">'+esc(e.message)+'</p>'; });
 }
 function qeItem(id){ return (QE.all||[]).filter(function(x){ return x.id===id; })[0]; }
 function qeQuickActive(btn,id,active){
